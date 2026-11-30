@@ -104,3 +104,38 @@ test('dashboard refreshes serverless data only on page entry or manual action', 
   assert.doesNotMatch(html, /setInterval\(\(\) => \{ loadWeather\(\); loadMarket\(\); loadNews\(\); loadSentiment\(\); \}, 5 \* 60 \* 1000\)/);
   assert.doesNotMatch(html, /setInterval\(\(\) => \{ loadMetar\(\); \}, 10 \* 60 \* 1000\)/);
 });
+
+test('F1 season detail matches official R1–22 history and standings', async () => {
+  const { runInNewContext } = await import('node:vm');
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  const readConst = (name) => runInNewContext(html.match(new RegExp(`const ${name} = ([\\s\\S]*?);\\n`))[1]
+    .replace(/^\{/, '({').replace(/\}$/, '})'));
+  const histories = readConst('RACE_RESULTS_2026');
+  const standings = readConst('DRIVER_STANDINGS');
+  for (const driver of standings) {
+    const rows = histories[driver.driverCode];
+    assert.ok(rows, driver.name);
+    assert.equal(new Set(rows.map(r => r.round)).size, rows.length, driver.name);
+    assert.equal(rows.reduce((n, r) => n + r.points, 0), driver.points, driver.name);
+  }
+
+  const antonelli = histories.andant01;
+  const throughQatar = Array.from(antonelli.filter(r => r.round <= 22));
+  assert.deepEqual(throughQatar.map(r => r.round), Array.from({length: 22}, (_, i) => i + 1));
+  assert.deepEqual(throughQatar.slice(15).map(r => r.race), ['巴林', '新加坡', '美国', '墨西哥', '巴西', '拉斯维加斯', '卡塔尔']);
+  assert.equal(throughQatar.filter(r => r.result === 1).length, 10);
+  assert.equal(throughQatar.reduce((n, r) => n + r.points, 0), 427);
+  assert.equal(antonelli[5].race, '摩纳哥');
+  assert.equal(antonelli[5].points, 25);
+  assert.equal(antonelli[6].race, '巴塞罗那-加泰罗尼亚');
+  assert.equal(antonelli[6].points, 0);
+  assert.equal(antonelli[8].sprint, 1);
+  assert.equal(antonelli[8].points, 8);
+  assert.equal(antonelli[16].sprint, 4);
+  assert.equal(antonelli[16].points, 20);
+  assert.equal(antonelli[21].qual, 2);
+  assert.equal(antonelli[21].result, 1);
+  assert.equal(antonelli[21].sprint, null);
+  assert.equal(antonelli[21].points, 25);
+  assert.equal(histories.rafcam01.find(r => r.round === 22).result, 16);
+});

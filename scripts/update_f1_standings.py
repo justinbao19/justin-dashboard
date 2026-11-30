@@ -5,7 +5,8 @@ import re
 import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -15,8 +16,6 @@ BASE = 'https://www.formula1.com/en/results/2026'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; F1StandingsBot/1.0)'}
 REPO_DIR = Path(__file__).resolve().parents[1]
 INDEX_PATH = REPO_DIR / 'index.html'
-ROUND_PATTERN = re.compile(r'R(\d+)')
-DATE_PATTERN = re.compile(r'20\d\d-\d\d-\d\d')
 
 SLUG_RACE_NAME_MAP = {
     'australia': 'Australia',
@@ -25,7 +24,8 @@ SLUG_RACE_NAME_MAP = {
     'miami': 'Miami',
     'canada': 'Canada',
     'monaco': 'Monaco',
-    'barcelona-catalunya': 'Spain',
+    'barcelona-catalunya': 'Barcelona-Catalunya',
+    'bahrain': 'Bahrain',
     'austria': 'Austria',
     'great-britain': 'Great Britain',
     'belgium': 'Belgium',
@@ -71,7 +71,7 @@ FLAG_MAP = {
     'Belgium': '🇧🇪', 'Hungary': '🇭🇺', 'Canada': '🇨🇦', 'Monaco': '🇲🇨', 'Miami': '🇺🇸',
     'Emilia-Romagna': '🇮🇹', 'Italy': '🇮🇹', 'Spain': '🇪🇸', 'Netherlands': '🇳🇱',
     'Singapore': '🇸🇬', 'Mexico': '🇲🇽', 'Brazil': '🇧🇷', 'Qatar': '🇶🇦', 'Abu Dhabi': '🇦🇪', 'Azerbaijan': '🇦🇿',
-    'United States': '🇺🇸', 'Las Vegas': '🇺🇸'
+    'United States': '🇺🇸', 'Las Vegas': '🇺🇸', 'Bahrain': '🇧🇭', 'Barcelona-Catalunya': '🇪🇸'
 }
 
 RACE_NAME_MAP = {
@@ -79,7 +79,7 @@ RACE_NAME_MAP = {
     'Belgium': '比利时', 'Hungary': '匈牙利', 'Canada': '加拿大', 'Monaco': '摩纳哥', 'Miami': '迈阿密',
     'Emilia-Romagna': '艾米利亚-罗马涅', 'Italy': '意大利', 'Spain': '西班牙', 'Netherlands': '荷兰',
     'Singapore': '新加坡', 'Mexico': '墨西哥', 'Brazil': '巴西', 'Qatar': '卡塔尔', 'Abu Dhabi': '阿布扎比', 'Azerbaijan': '阿塞拜疆',
-    'United States': '美国', 'Las Vegas': '拉斯维加斯'
+    'United States': '美国', 'Las Vegas': '拉斯维加斯', 'Bahrain': '巴林', 'Barcelona-Catalunya': '巴塞罗那-加泰罗尼亚'
 }
 
 
@@ -92,54 +92,40 @@ class RaceTarget:
     sprint: bool
 
 
+@lru_cache(maxsize=None)
 def fetch(url: str) -> str:
-    r = requests.get(url, headers=HEADERS, timeout=30)
+    r = requests.get(url, headers=HEADERS, timeout=15)
     r.raise_for_status()
     return r.text
 
 
+def discover_completed_races() -> list[RaceTarget]:
+    # The official season results table contains completed races, unlike the
+    # page's navigation, which also includes future meetings and other sessions.
+    # Meeting IDs identify events; they are not a chronological ordering.
+    completed = []
+    seen = set()
+    for row in extract_rows(fetch(f'{BASE}/races')):
+        link = content_value(row[0])[3]['href']
+        match = re.fullmatch(r'/en/results/2026/races/(\d+)/([a-z-]+)/race-result', link)
+        if not match or not flatten_text(content_value(row[-1])).strip():
+            raise ValueError(f'Invalid race summary row: {link}')
+        meeting, slug = int(match[1]), match[2]
+        if meeting in seen:
+            raise ValueError(f'Duplicate meeting {meeting}')
+        seen.add(meeting)
+        date = datetime.strptime(flatten_text(content_value(row[1])).strip() + ' 2026', '%d %b %Y')
+        completed.append((date, meeting, slug))
+    completed.sort()
+    if not completed or len({date for date, _, _ in completed}) != len(completed):
+        raise ValueError('Empty or ambiguous official race dates')
+    targets = []
+    for number, (_, meeting, slug) in enumerate(completed, 1):
+        race_base = f'{BASE}/races/{meeting}/{slug}'
+        sprint = f'/en/results/2026/races/{meeting}/{slug}/sprint-results' in fetch(f'{race_base}/race-result')
+        targets.append(RaceTarget(number, meeting, slug, SLUG_RACE_NAME_MAP.get(slug, slug.replace('-', ' ').title()), sprint))
+    return targets
 
-def race_has_results(meeting: int, slug: str) -> bool:
-    try:
-        rows = extract_rows(fetch(f'{BASE}/races/{meeting}/{slug}/race-result'))
-    except Exception:
-        return False
-    if not rows:
-        return False
-    try:
-        return bool(flatten_text(content_value(rows[0][-1])).strip())
-    except Exception:
-        return True
-
-
-def race_has_sprint_results(meeting: int, slug: str) -> bool:
-    try:
-        rows = extract_rows(fetch(f'{BASE}/races/{meeting}/{slug}/sprint-results'))
-    except Exception:
-        return False
-    return bool(rows)
-
-
-def discover_latest_completed_race() -> RaceTarget:
-    races_text = fetch(f'{BASE}/races')
-    races: dict[int, str] = {}
-    for meeting_raw, slug in re.findall(r'/en/results/2026/races/(\d+)/([^/]+)/race-result', races_text):
-        meeting = int(meeting_raw)
-        races.setdefault(meeting, slug)
-    completed: list[tuple[int, str]] = []
-    for meeting, slug in sorted(races.items()):
-        if race_has_results(meeting, slug):
-            completed.append((meeting, slug))
-    if not completed:
-        raise ValueError('no completed 2026 races found on formula1.com')
-    meeting, slug = completed[-1]
-    return RaceTarget(
-        round=len(completed),
-        meeting=meeting,
-        slug=slug,
-        race_name_en=SLUG_RACE_NAME_MAP.get(slug, slug.replace('-', ' ').title()),
-        sprint=race_has_sprint_results(meeting, slug),
-    )
 
 def extract_rows(text: str) -> list[list[dict[str, Any]]]:
     patterns = [
@@ -195,16 +181,10 @@ def parse_driver_standings() -> list[dict[str, Any]]:
         if isinstance(driver_node, list) and len(driver_node) >= 4 and isinstance(driver_node[3], dict):
             href = driver_node[3].get('href', '')
         code = href.split('/drivers/')[-1].split('/')[0].lower()
-        children = driver_node[3].get('children', []) if isinstance(driver_node, list) and len(driver_node) >= 4 and isinstance(driver_node[3], dict) else []
-        visible_parts = []
-        if isinstance(children, list) and len(children) >= 2:
-            text_node = children[1]
-            nested = text_node[3].get('children', []) if isinstance(text_node, list) and len(text_node) >= 4 and isinstance(text_node[3], dict) else []
-            for part in nested:
-                text_part = flatten_text(part).strip()
-                if text_part and text_part not in {'ANT', 'RUS', 'HAM', 'PIA', 'NOR', 'LEC', 'VER', 'HAD', 'GAS', 'LAW', 'BEA', 'COL', 'LIN', 'SAI', 'ALB', 'OCO', 'BOR', 'ALO', 'PER', 'BOT', 'STR', 'HUL'}:
-                    visible_parts.append(text_part)
-        name = ' '.join(' '.join(visible_parts).replace('\xa0', ' ').split())
+        visible = flatten_text(driver_node).strip()
+        if not re.fullmatch(r'[a-z0-9]{8}', code) or not re.search(r'[A-Z]{3}$', visible):
+            raise ValueError(f'Invalid driver identity: {href} / {visible}')
+        name = ' '.join(visible[:-3].split())
         nat = flatten_text(content_value(row[2])).strip()
         team = ' '.join(flatten_text(content_value(row[3])).split())
         points = int(flatten_text(content_value(row[4])).strip())
@@ -233,71 +213,55 @@ def parse_team_standings() -> list[dict[str, Any]]:
     return out
 
 
-def parse_meeting_meta(races_text: str, slug: str) -> tuple[int, str]:
-    patt = re.compile(rf'"path":"/en/results/2026/races/(?P<meeting>\d+)/{re.escape(slug)}/race-result"')
-    m = patt.search(races_text)
-    if not m:
-        raise ValueError(f'meeting slug not found: {slug}')
-    meeting = int(m.group('meeting'))
-    title_match = re.search(rf'"path":"/en/results/2026/races/{meeting}/{re.escape(slug)}/race-result".*?"text":"FORMULA 1 .*? GRAND PRIX 2026"', races_text)
-    return meeting, slug
-
-
-def parse_round_from_index(text: str) -> int:
-    m = ROUND_PATTERN.search(text)
-    if not m:
-        raise ValueError('round not found in index comments')
-    return int(m.group(1))
-
-
-def parse_session_map(round_number: int, meeting: int, meeting_slug: str, sprint_expected: bool) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None]:
-    base = f'{BASE}/races/{meeting}/{meeting_slug}'
-    race_url = base + '/race-result'
-    qual_url = base + '/qualifying'
-    sprint_url = base + '/sprint-results'
-    race_rows = extract_rows(fetch(race_url))
-    qual_rows = extract_rows(fetch(qual_url))
-    try:
-        sprint_rows = extract_rows(fetch(sprint_url))
-    except Exception:
-        sprint_rows = []
-    race = {}
-    for row in race_rows:
-        code = flatten_text(content_value(row[2])).split()[-1]
-        # fallback to image path
+def parse_session_rows(target: RaceTarget, session: str, *, points: bool = False) -> dict[str, Any]:
+    rows = extract_rows(fetch(f'{BASE}/races/{target.meeting}/{target.slug}/{session}'))
+    parsed = {}
+    for row in rows:
         node = content_value(row[2])
-        blob = json.dumps(node, ensure_ascii=False)
-        m = re.search(r'/([a-z0-9]{8})/2026', blob)
-        if m:
-            code = m.group(1)
-        else:
-            href = re.search(r'/common/f1/2026/[^/]+/([a-z0-9]{8})/', blob)
-            code = href.group(1) if href else code.lower()
-        race[code.lower()] = {
-            'result': normalize_position(flatten_text(content_value(row[0])).strip()),
-            'points': int(flatten_text(content_value(row[-1])).strip()),
+        match = re.search(r'/common/f1/2026/[^/]+/([a-z0-9]{8})/', json.dumps(node))
+        if not match or match[1] in parsed:
+            raise ValueError(f'Unknown or duplicate driver at {target.slug} {session}')
+        position = normalize_position(flatten_text(content_value(row[0])))
+        if position is None:
+            raise ValueError(f'Missing position at {target.slug} {session}')
+        parsed[match[1]] = {
+            'position': position,
+            'points': int(flatten_text(content_value(row[-1])).strip()) if points else 0,
         }
-    qual = {}
-    for row in qual_rows:
-        node = content_value(row[2])
-        blob = json.dumps(node, ensure_ascii=False)
-        href = re.search(r'/common/f1/2026/[^/]+/([a-z0-9]{8})/', blob)
-        if not href:
-            continue
-        qual[href.group(1).lower()] = normalize_position(flatten_text(content_value(row[0])).strip())
-    sprint = None
-    if sprint_rows:
-        sprint = {}
-        for row in sprint_rows:
-            node = content_value(row[2])
-            blob = json.dumps(node, ensure_ascii=False)
-            href = re.search(r'/common/f1/2026/[^/]+/([a-z0-9]{8})/', blob)
-            if not href:
-                continue
-            sprint[href.group(1).lower()] = normalize_position(flatten_text(content_value(row[0])).strip())
-    elif sprint_expected:
-        sprint = {}
-    return race, qual, sprint
+    if not parsed:
+        raise ValueError(f'Missing classification at {target.slug} {session}')
+    return parsed
+
+
+def build_race_results(targets: list[RaceTarget], standings: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    results = {driver['driverCode']: [] for driver in standings}
+    for target in targets:
+        race = parse_session_rows(target, 'race-result', points=True)
+        qual = parse_session_rows(target, 'qualifying')
+        sprint = parse_session_rows(target, 'sprint-results', points=True) if target.sprint else {}
+        for code in sorted(race.keys() | qual.keys() | sprint.keys()):
+            if code not in results:
+                raise ValueError(f'{target.slug}: {code} is missing from season standings')
+            gp = race.get(code, {})
+            short = sprint.get(code, {})
+            results[code].append({
+                'round': target.round,
+                'race': RACE_NAME_MAP.get(target.race_name_en, target.race_name_en),
+                'flag': FLAG_MAP.get(target.race_name_en, '🏁'),
+                'qual': qual.get(code, {}).get('position'),
+                'sprint': short.get('position'),
+                'result': gp.get('position'),
+                'points': gp.get('points', 0) + short.get('points', 0),
+            })
+
+    for driver in standings:
+        code = driver['driverCode']
+        total = sum(row['points'] for row in results[code])
+        if total != driver['points']:
+            # The official pages may briefly be out of sync on race night.
+            # Don't publish a mixed snapshot; the next refresh will retry.
+            raise ValueError(f"{driver['name']}: history {total} vs standings {driver['points']}")
+    return results
 
 
 def normalize_position(value: str) -> Any:
@@ -398,98 +362,30 @@ def update_comment(text: str, prefix: str, round_num: int, race_name_cn: str, da
     return pattern.sub(repl, text, count=1)
 
 
-def parse_existing_race_results(existing_text: str) -> dict[str, list[dict[str, Any]]]:
-    block = re.search(r"const RACE_RESULTS_2026 = \{(.*?)\n        \};", existing_text, re.S)
-    if not block:
-        raise ValueError('existing RACE_RESULTS_2026 not found')
-    body = block.group(1)
-    result = {}
-    for key, arr in re.findall(r"'([^']+)': \[(.*?)\n            \]", body, re.S):
-        items = []
-        for obj in re.findall(r"\{(.*?)\}", arr, re.S):
-            parts = [p.strip() for p in obj.split(',') if p.strip()]
-            item = {}
-            for part in parts:
-                k, v = part.split(':', 1)
-                k = k.strip()
-                v = v.strip()
-                if v == 'null':
-                    val = None
-                elif v.startswith("'") and v.endswith("'"):
-                    val = v[1:-1]
-                elif re.fullmatch(r'-?\d+', v):
-                    val = int(v)
-                else:
-                    val = v
-                item[k] = val
-            items.append(item)
-        result[key] = items
-    return result
-
-
-def build_updated_race_results(existing_text: str, round_num: int, meeting: int, meeting_slug: str, race_name_en: str, sprint_expected: bool) -> dict[str, list[dict[str, Any]]]:
-    existing = parse_existing_race_results(existing_text)
-    race_map, qual_map, sprint_map = parse_session_map(round_num, meeting, meeting_slug, sprint_expected)
-    race_name_cn = RACE_NAME_MAP.get(race_name_en, race_name_en)
-    flag = FLAG_MAP.get(race_name_en, '🏁')
-    for code, results in existing.items():
-        if code not in race_map:
-            continue
-        results = [r for r in results if r.get('round') != round_num]
-        entry = {
-            'round': round_num,
-            'race': race_name_cn,
-            'flag': flag,
-            'qual': qual_map.get(code),
-            'sprint': sprint_map.get(code) if sprint_map is not None and sprint_map else (None if not sprint_expected else sprint_map.get(code)),
-            'result': race_map[code]['result'],
-            'points': race_map[code]['points'],
-        }
-        results.append(entry)
-        results.sort(key=lambda x: x['round'])
-        existing[code] = results
-    return existing
-
-
-def git_has_changes() -> bool:
-    r = subprocess.run(['git', '-C', str(REPO_DIR), 'status', '--short'], capture_output=True, text=True, check=True)
-    return bool(r.stdout.strip())
-
-
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--push', action='store_true')
     parser.add_argument('--no-commit', action='store_true')
-    parser.add_argument('--meeting-id', type=int)
-    parser.add_argument('--meeting-slug')
-    parser.add_argument('--race-name-en')
-    parser.add_argument('--round', type=int)
-    parser.add_argument('--sprint', action='store_true')
     args = parser.parse_args()
 
-    if args.meeting_id and args.meeting_slug and args.race_name_en and args.round:
-        target = RaceTarget(args.round, args.meeting_id, args.meeting_slug, args.race_name_en, args.sprint)
-    elif not any((args.meeting_id, args.meeting_slug, args.race_name_en, args.round, args.sprint)):
-        target = discover_latest_completed_race()
-    else:
-        parser.error('manual mode requires --meeting-id, --meeting-slug, --race-name-en, and --round')
+    targets = discover_completed_races()
+    target = targets[-1]
+    print(f'Updating F1 through {target.race_name_en} GP (R{target.round}, meeting {target.meeting})')
 
-    print(f'Updating F1 standings for {target.race_name_en} GP (R{target.round}, meeting {target.meeting}/{target.slug}, sprint={target.sprint})')
-
-    text = INDEX_PATH.read_text()
-    date_str = datetime.now().strftime('%Y-%m-%d')
+    original = INDEX_PATH.read_text()
     driver_standings = parse_driver_standings()
     team_standings = parse_team_standings()
-    race_results = build_updated_race_results(text, target.round, target.meeting, target.slug, target.race_name_en, target.sprint)
+    race_results = build_race_results(targets, driver_standings)
 
-    text = replace_const_block(text, 'RACE_RESULTS_2026', format_race_results(race_results))
+    text = replace_const_block(original, 'RACE_RESULTS_2026', format_race_results(race_results))
     text = replace_const_block(text, 'DRIVER_STANDINGS', format_driver_standings(driver_standings))
     text = replace_const_block(text, 'TEAM_STANDINGS', format_team_standings(team_standings))
-    race_name_cn = RACE_NAME_MAP.get(target.race_name_en, target.race_name_en)
-    text = update_comment(text, '2026 分站成绩', target.round, race_name_cn, date_str)
-    text = update_comment(text, '2026 积分榜', target.round, race_name_cn, date_str)
-    text = update_comment(text, '车队积分榜', target.round, race_name_cn, date_str)
+    if text != original:
+        date_str = datetime.now().strftime('%Y-%m-%d')
+        race_name_cn = RACE_NAME_MAP.get(target.race_name_en, target.race_name_en)
+        for label in ('2026 分站成绩', '2026 积分榜', '车队积分榜'):
+            text = update_comment(text, label, target.round, race_name_cn, date_str)
 
     if args.dry_run:
         tmp = INDEX_PATH.with_suffix('.index.tmp')

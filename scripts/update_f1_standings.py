@@ -260,7 +260,7 @@ def parse_session_rows(target: RaceTarget, session: str, *, points: bool = False
     parsed = {}
     for row in rows:
         node = content_value(row[2])
-        match = re.search(rf'/common/f1/{SEASON}/[^/]+/([a-z0-9]{8})/', json.dumps(node))
+        match = re.search(rf'/common/f1/{SEASON}/[^/]+/([a-z0-9]{{8}})/', json.dumps(node))
         if not match or match[1] in parsed:
             raise ValueError(f'Unknown or duplicate driver at {target.slug} {session}')
         position = normalize_position(flatten_text(content_value(row[0])))

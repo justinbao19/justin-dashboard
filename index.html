@@ -9239,14 +9239,14 @@
 
                     <!-- 积分走势图 -->
                     <div class="f1-points-chart">
-                        <div class="f1-chart-title">📈 2026 赛季积分走势</div>
+                        <div class="f1-chart-title">📈 2026 赛季积分走势（完赛）</div>
                         <svg class="f1-chart-svg" id="driverPointsChart" role="img" aria-label="车手本赛季累计积分走势"></svg>
                         <div class="f1-chart-labels" id="driverChartLabels"></div>
                     </div>
 
                     <!-- 分站成绩 -->
                     <div class="f1-results-card">
-                        <div class="f1-results-title">🏁 2026 赛季分站成绩</div>
+                        <div class="f1-results-title">🏁 2026 赛季分站成绩（完赛）</div>
                         <table class="f1-results-table">
                             <thead>
                                 <tr>
@@ -14195,11 +14195,14 @@
             'madrid': 'madrid', 'madring': 'madrid'
         };
 
+        // Calendar/weekend live data year. Standings + RACE_RESULTS_* stay on the
+        // completed season until formula1.com publishes 2027 race results.
+        const F1_CALENDAR_YEAR = 2027;
         let _f1StandingsMode = 'driver'; // 'driver' or 'team'
 
         async function loadF1() {
             try {
-                const r = await fetch('/api/f1?year=2026');
+                const r = await fetch(`/api/f1?year=${F1_CALENDAR_YEAR}`);
                 if (!r.ok) throw new Error('API error');
                 _f1Data = await r.json();
                 renderF1List();
@@ -14306,7 +14309,7 @@
         async function loadF1Sessions(meetingKey) {
             try {
                 // 统一走自家 API（OpenF1 失败时由服务端 Jolpica 兜底）
-                const res = await fetch(`/api/f1?year=2026&meeting=${encodeURIComponent(meetingKey)}`);
+                const res = await fetch(`/api/f1?year=${F1_CALENDAR_YEAR}&meeting=${encodeURIComponent(meetingKey)}`);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 _f1Sessions = (data.sessions || []).map(s => ({
@@ -14400,7 +14403,7 @@
 
         async function showF1Detail(meetingKey) {
             try {
-                const r = await fetch(`/api/f1?year=2026&meeting=${meetingKey}`);
+                const r = await fetch(`/api/f1?year=${F1_CALENDAR_YEAR}&meeting=${meetingKey}`);
                 if (!r.ok) throw new Error('API error');
                 const data = await r.json();
 
@@ -14523,7 +14526,7 @@
             list.innerHTML = '<div class="f1-results-empty">加载排名中…</div>';
             panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
             try {
-                const response = await fetch(`/api/f1?year=2026&session=${encodeURIComponent(sessionKey)}`);
+                const response = await fetch(`/api/f1?year=${F1_CALENDAR_YEAR}&session=${encodeURIComponent(sessionKey)}`);
                 if (!response.ok) throw new Error('成绩暂时不可用');
                 const data = await response.json();
                 document.getElementById('f1SessionResultsTitle').textContent = data.name || 'Session Results';

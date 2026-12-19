@@ -17,7 +17,7 @@ test('F1 session cards expose drill-down results UI', async () => {
   assert.match(html, /id="f1SessionResults"/);
   assert.match(html, /data-session-key="\$\{sessionKeyAttr\}"/);
   assert.match(html, /showF1SessionResults\(card\.dataset\.sessionKey\)/);
-  assert.match(html, /\/api\/f1\?year=2026&session=\$\{encodeURIComponent\(sessionKey\)\}/);
+  assert.match(html, /\/api\/f1\?year=\$\{F1_CALENDAR_YEAR\}&session=\$\{encodeURIComponent\(sessionKey\)\}/);
   assert.doesNotMatch(html, /onclick=\"showF1SessionResults\(/);
 });
 
@@ -33,9 +33,16 @@ test('both runtime API paths support session result lookup', async () => {
   }
 });
 
+test('F1 calendar year is preloaded to 2027 while standings stay on 2026', async () => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /const F1_CALENDAR_YEAR = 2027/);
+  assert.match(html, /const RACE_RESULTS_2026/);
+  assert.match(html, /year=\$\{F1_CALENDAR_YEAR\}/);
+});
+
 test('frontend no longer calls OpenF1 directly for weekend sessions', async () => {
   const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /\/api\/f1\?year=2026&meeting=\$\{encodeURIComponent\(meetingKey\)\}/);
+  assert.match(html, /\/api\/f1\?year=\$\{F1_CALENDAR_YEAR\}&meeting=\$\{encodeURIComponent\(meetingKey\)\}/);
   assert.doesNotMatch(html, /fetch\(`https:\/\/api\.openf1\.org\/v1\/sessions\?meeting_key=/);
 });
 

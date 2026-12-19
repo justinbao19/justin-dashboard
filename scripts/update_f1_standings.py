@@ -12,7 +12,8 @@ from typing import Any
 
 import requests
 
-BASE = 'https://www.formula1.com/en/results/2026'
+SEASON = 2026  # standings scrape target; bump when formula1.com publishes completed 2027 results
+BASE = f'https://www.formula1.com/en/results/{SEASON}'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (compatible; F1StandingsBot/1.0)'}
 REPO_DIR = Path(__file__).resolve().parents[1]
 INDEX_PATH = REPO_DIR / 'index.html'
@@ -94,9 +95,49 @@ class RaceTarget:
 
 @lru_cache(maxsize=None)
 def fetch(url: str) -> str:
-    r = requests.get(url, headers=HEADERS, timeout=15)
+    r = requests.get(url, headers=HEADERS, timeout=45)
     r.raise_for_status()
     return r.text
+
+
+
+def parse_race_date(raw: str, season: int = SEASON) -> datetime:
+    """Parse formula1.com race-date cells in either day-month or month-day form.
+
+    Accepts single days and ranges; ranges use the final day (race day).
+    Examples: '08 Mar', 'Mar 08', '06 - 08 Mar', 'Mar 06 - 08', 'Mar 06 - Mar 08',
+    optionally with a trailing year.
+    """
+    text = re.sub(r'\s+', ' ', str(raw).replace('\xa0', ' ').replace('Â', ' ').strip())
+    if not text:
+        raise ValueError('Empty race date')
+
+    year_match = re.search(r'(20\d{2})$', text)
+    year = int(year_match.group(1)) if year_match else season
+    if year_match:
+        text = text[: year_match.start()].strip(' ,')
+
+    month = r'Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec'
+    patterns = [
+        # 06 - 08 Mar / 06-08 Mar
+        (rf'^(?P<d1>\d{{1,2}})\s*[-–—]\s*(?P<day>\d{{1,2}})\s+(?P<mon>{month})$', 'day_month'),
+        # Mar 06 - 08 / Mar 06-08
+        (rf'^(?P<mon>{month})\s+(?P<d1>\d{{1,2}})\s*[-–—]\s*(?P<day>\d{{1,2}})$', 'month_day'),
+        # Mar 06 - Mar 08
+        (rf'^(?P<mon1>{month})\s+(?P<d1>\d{{1,2}})\s*[-–—]\s*(?P<mon>{month})\s+(?P<day>\d{{1,2}})$', 'month_day'),
+        # 08 Mar
+        (rf'^(?P<day>\d{{1,2}})\s+(?P<mon>{month})$', 'day_month'),
+        # Mar 08
+        (rf'^(?P<mon>{month})\s+(?P<day>\d{{1,2}})$', 'month_day'),
+    ]
+    for pattern, _kind in patterns:
+        m = re.fullmatch(pattern, text, flags=re.IGNORECASE)
+        if not m:
+            continue
+        mon = m.group('mon')[:3].title()
+        day = int(m.group('day'))
+        return datetime.strptime(f'{day:02d} {mon} {year}', '%d %b %Y')
+    raise ValueError(f'Unrecognized race date: {raw!r}')
 
 
 def discover_completed_races() -> list[RaceTarget]:
@@ -105,16 +146,17 @@ def discover_completed_races() -> list[RaceTarget]:
     # Meeting IDs identify events; they are not a chronological ordering.
     completed = []
     seen = set()
+    link_re = re.compile(rf'/en/results/{SEASON}/races/(\d+)/([a-z-]+)/race-result')
     for row in extract_rows(fetch(f'{BASE}/races')):
         link = content_value(row[0])[3]['href']
-        match = re.fullmatch(r'/en/results/2026/races/(\d+)/([a-z-]+)/race-result', link)
+        match = link_re.fullmatch(link)
         if not match or not flatten_text(content_value(row[-1])).strip():
             raise ValueError(f'Invalid race summary row: {link}')
         meeting, slug = int(match[1]), match[2]
         if meeting in seen:
             raise ValueError(f'Duplicate meeting {meeting}')
         seen.add(meeting)
-        date = datetime.strptime(flatten_text(content_value(row[1])).strip() + ' 2026', '%d %b %Y')
+        date = parse_race_date(flatten_text(content_value(row[1])).strip(), SEASON)
         completed.append((date, meeting, slug))
     completed.sort()
     if not completed or len({date for date, _, _ in completed}) != len(completed):
@@ -122,7 +164,7 @@ def discover_completed_races() -> list[RaceTarget]:
     targets = []
     for number, (_, meeting, slug) in enumerate(completed, 1):
         race_base = f'{BASE}/races/{meeting}/{slug}'
-        sprint = f'/en/results/2026/races/{meeting}/{slug}/sprint-results' in fetch(f'{race_base}/race-result')
+        sprint = f'/en/results/{SEASON}/races/{meeting}/{slug}/sprint-results' in fetch(f'{race_base}/race-result')
         targets.append(RaceTarget(number, meeting, slug, SLUG_RACE_NAME_MAP.get(slug, slug.replace('-', ' ').title()), sprint))
     return targets
 
@@ -218,7 +260,7 @@ def parse_session_rows(target: RaceTarget, session: str, *, points: bool = False
     parsed = {}
     for row in rows:
         node = content_value(row[2])
-        match = re.search(r'/common/f1/2026/[^/]+/([a-z0-9]{8})/', json.dumps(node))
+        match = re.search(rf'/common/f1/{SEASON}/[^/]+/([a-z0-9]{8})/', json.dumps(node))
         if not match or match[1] in parsed:
             raise ValueError(f'Unknown or duplicate driver at {target.slug} {session}')
         position = normalize_position(flatten_text(content_value(row[0])))
@@ -384,7 +426,7 @@ def main() -> int:
     if text != original:
         date_str = datetime.now().strftime('%Y-%m-%d')
         race_name_cn = RACE_NAME_MAP.get(target.race_name_en, target.race_name_en)
-        for label in ('2026 分站成绩', '2026 积分榜', '车队积分榜'):
+        for label in (f'{SEASON} 分站成绩', f'{SEASON} 积分榜', '车队积分榜'):
             text = update_comment(text, label, target.round, race_name_cn, date_str)
 
     if args.dry_run:

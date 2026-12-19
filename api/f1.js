@@ -34,6 +34,10 @@ const CIRCUIT_META = {
   'Madring': { fullName: 'Madrid Street Circuit', country: '🇪🇸', length: 5.5, laps: 56, turns: 18, topSpeed: 340, elevation: 650 },
   'Madrid': { fullName: 'Madrid Street Circuit', country: '🇪🇸', length: 5.5, laps: 56, turns: 18, topSpeed: 340, elevation: 650 },
   'Kuala Lumpur': { fullName: 'Sepang International Circuit', country: '🇲🇾', length: 5.543, laps: 56, turns: 15, topSpeed: 330, elevation: 50 },
+  'Istanbul': { fullName: 'Istanbul Park', country: '🇹🇷', length: 5.338, laps: 58, turns: 14, topSpeed: 330, elevation: 50 },
+  'Algarve International Circuit': { fullName: 'Algarve International Circuit', country: '🇵🇹', length: 4.653, laps: 66, turns: 15, topSpeed: 325, elevation: 100 },
+  'Portimão': { fullName: 'Algarve International Circuit', country: '🇵🇹', length: 4.653, laps: 66, turns: 15, topSpeed: 325, elevation: 100 },
+  'Portimao': { fullName: 'Algarve International Circuit', country: '🇵🇹', length: 4.653, laps: 66, turns: 15, topSpeed: 325, elevation: 100 },
 };
 
 const GP_NAMES = {
@@ -62,6 +66,9 @@ const GP_NAMES = {
   'United Arab Emirates': 'Abu Dhabi GP',
   'UAE': 'Abu Dhabi GP',
   'Malaysia': 'Bahrain GP',
+  'Portugal': 'Portuguese GP',
+  'Turkey': 'Turkish GP',
+  'Türkiye': 'Turkish GP',
 };
 
 const DRIVER_HEADSHOT_OVERRIDES = {
@@ -602,7 +609,7 @@ async function buildJolpicaCalendar(year) {
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
 
-  const { year = 2026, meeting, session } = req.query;
+  const { year = 2027, meeting, session } = req.query;
   const setCache = (seconds = 300) => {
     res.setHeader('Cache-Control', `s-maxage=${seconds}, stale-while-revalidate=${Math.max(seconds * 2, 60)}`);
   };
